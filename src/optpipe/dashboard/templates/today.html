@@ -81,7 +81,7 @@
     <td>{{ f(sn.iv.iv30_current) }}</td><td>{% if sn.iv.iv30_history.value %}{{ sn.iv.iv30_history.value|length }} obs{% else %}<span class="st-missing" title="{{ sn.iv.iv30_history|ftitle }}">none yet</span>{% endif %}</td></tr>
   </table>
   <p class="small mute">{{ sn.option_chain_slices|length }} chain slices · {{ sn.option_chain_slices|map(attribute='contracts')|map('length')|sum }} contracts · IV method: {{ sn.iv.iv30_current.method or 'n/a' }}</p>
-  {% endif %}
+  {% else %}<p class="mute">No snapshot for this run.</p>{% endif %}
   {% for k in c.catalysts %}<div class="small">• {{ f(k) }}</div>{% endfor %}
 </div>
 {% endfor %}
