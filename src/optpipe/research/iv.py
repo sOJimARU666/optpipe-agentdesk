@@ -5,8 +5,10 @@
   expiry this matches, and for puts (early exercise) and dividend payers the European IV is an
   approximation. The record's formula/notes say so.
 * A price only yields an IV when it identifies one. Where model price is flat in sigma (deep ITM/OTM, very
-  short expiry: vega ~ 0) many sigmas reproduce the same price and bisection returns an arbitrary bound-adjacent
-  number. `implied_vol` returns a typed `NotIdentifiable` for those instead (criterion on that class).
+  short expiry) many sigmas reproduce the same price and bisection returns an arbitrary bound-adjacent number.
+  `implied_vol` returns a typed `NotIdentifiable` when the solve lands on IV_LO or IV_HI (within the existing
+  sigma tolerance `tol`): the price matches the model at a bound, so it does not identify a vol inside the
+  open interval. Interior solutions are unchanged. This is not a quote-tick / precision check.
 * iv30_current: ATM IV per expiry (call/put average, interpolated linearly in strike around spot),
   then linear interpolation in total variance (sigma^2 * T) to `target_days`; flat extrapolation
   when 30 days is outside the listed expiries (noted).
@@ -25,7 +27,6 @@ from typing import Optional
 
 YEAR_SECONDS = 365 * 24 * 3600
 IV_LO, IV_HI = 1e-4, 5.0
-IDENT_VOL_STEP = 0.01     # one vol point: the sigma move the price must be able to resolve (see NotIdentifiable)
 BS_NOTE = "Black-Scholes European, no dividends; American early exercise/dividends ignored"
 
 
@@ -33,30 +34,17 @@ def _ncdf(x: float) -> float:
     return 0.5 * (1 + math.erf(x / math.sqrt(2)))
 
 
-def _npdf(x: float) -> float:
-    return math.exp(-x * x / 2) / math.sqrt(2 * math.pi)
-
-
-def bs_vega(s: float, k: float, t: float, r: float, sigma: float) -> float:
-    """dPrice/dSigma (same for calls and puts)."""
-    if t <= 0 or sigma <= 0:
-        return 0.0
-    sq = sigma * math.sqrt(t)
-    d1 = (math.log(s / k) + (r + sigma * sigma / 2) * t) / sq
-    return s * _npdf(d1) * math.sqrt(t)
-
-
 @dataclass(frozen=True)
 class NotIdentifiable:
     """The price is inside the no-arbitrage band but does not determine sigma, so no IV is reported.
 
-    Criterion: at the solved sigma, a move of IDENT_VOL_STEP (one vol point) must change the model price by more
-    than the solver's own price tolerance `tol` (vega * IDENT_VOL_STEP > tol). Otherwise the price is
-    indistinguishable, at the precision the solver works to, across a whole range of sigmas (including a solve
-    that ended on the IV_LO / IV_HI bound), and the solved number would be an artifact of the search bracket.
+    Criterion: after bisection, the solved sigma is within `tol` of IV_LO or IV_HI. The observed price is then
+    indistinguishable, at the solver's price tolerance, from the model price at a bound, so any sigma at or
+    beyond that bound (or in a flat region leading to it) fits equally well and the number bisection returns is
+    an artifact of the bracket. Short-dated near-ATM prices whose exact model price uniquely inverts are
+    returned as usual. IV_LO, IV_HI and `tol` are unchanged. This is not a quote-precision rule.
     """
     reason: str
-    vega: float               # model vega at the solved sigma
     solved_sigma: float       # what bisection returned; diagnostic only, do not use as an IV
 
 
@@ -83,7 +71,7 @@ def bs_price(right: str, s: float, k: float, t: float, r: float, sigma: float) -
 def implied_vol(right: str, price: float, s: float, k: float, t: float, r: float,
                 tol: float = 1e-6, max_iter: int = 200) -> Optional[float | NotIdentifiable]:
     """Bisection on sigma in [1e-4, 5]. None when price is outside the no-arbitrage band;
-    `NotIdentifiable` when the price is inside it but vega is too small for the price to identify sigma."""
+    `NotIdentifiable` when the solve lands on IV_LO or IV_HI (price does not identify a vol inside the bracket)."""
     if not (price > 0 and s > 0 and k > 0 and t > 0):
         return None
     lo_p, hi_p = bs_price(right, s, k, t, r, IV_LO), bs_price(right, s, k, t, r, IV_HI)
@@ -99,10 +87,12 @@ def implied_vol(right: str, price: float, s: float, k: float, t: float, r: float
         if hi - lo < tol:
             break
     sigma = (lo + hi) / 2
-    vega = bs_vega(s, k, t, r, sigma)
-    if vega * IDENT_VOL_STEP <= tol:
-        return NotIdentifiable(f"vega {vega:.3g} at solved sigma: a {IDENT_VOL_STEP:g} vol move changes the price by "
-                               f"<= the price tolerance {tol:g}", vega, sigma)
+    if sigma - IV_LO < tol or IV_HI - sigma < tol:
+        bound = "IV_LO" if sigma - IV_LO < tol else "IV_HI"
+        return NotIdentifiable(
+            f"solver hit the sigma bound {bound}; the price does not identify a vol inside ({IV_LO:g}, {IV_HI:g})",
+            sigma,
+        )
     return sigma
 
 

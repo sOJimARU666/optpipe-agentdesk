@@ -217,8 +217,8 @@ def test_implied_vol_deep_itm_flat_price_is_not_identifiable():
     assert [bs_price("call", 100, 50, 0.02, 0.04, v) for v in (0.1, 0.2, 0.3, 0.5)] == [DEEP_ITM_PRICE] * 4
     res = implied_vol("call", DEEP_ITM_PRICE, **{"s": 100, "k": 50, "t": 0.02, "r": 0.04})
     assert isinstance(res, ivmod.NotIdentifiable)
-    assert res.vega == ivmod.bs_vega(100, 50, 0.02, 0.04, res.solved_sigma) and res.vega * 0.01 <= 1e-6
-    assert "vega" in res.reason
+    assert res.solved_sigma - ivmod.IV_LO < 1e-6
+    assert "bound" in res.reason
 
 
 def test_implied_vol_atm_control_still_recovers_sigma():
@@ -226,6 +226,17 @@ def test_implied_vol_atm_control_still_recovers_sigma():
     res = implied_vol("call", p, 100, 100, 0.02, 0.04)
     assert isinstance(res, float)
     assert res == pytest.approx(0.3, abs=1e-5)
+
+
+# Regression: exact S=100 K=95 t=1/365 r=0.04 call at IV .2 was flagged by the first draft's vega rule.
+K95_PRICE = 5.0104104763838535
+
+
+def test_implied_vol_near_atm_short_dated_remains_identifiable():
+    assert bs_price("call", 100, 95, 1 / 365, 0.04, 0.2) == K95_PRICE
+    res = implied_vol("call", K95_PRICE, 100, 95, 1 / 365, 0.04)
+    assert isinstance(res, float)
+    assert res == pytest.approx(0.2, abs=1e-5)
 
 
 def _contract_iv_for(strike, mid):
