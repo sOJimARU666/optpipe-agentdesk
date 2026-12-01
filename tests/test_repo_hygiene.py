@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ABS_PATH = re.compile(r"""(?<![\w.~-])/(?:workspace|home|tmp|root|cursor|Users|var/folders)/[^\s"'<]*""")
 ABS_ALLOW = {
     "tests/test_dashboard.py",          # asserts the export contains no "/tmp/"
+    "tests/test_zoodle_privacy_widen.py",  # fictional /tmp/FICTIONAL_PRIVATE_DIRECTORY_MARKER out dir
 }
 SECRET = re.compile(
     r"ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|\bsk-[A-Za-z0-9_-]{20,}"
