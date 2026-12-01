@@ -17,7 +17,10 @@ from optpipe.providers.macro import (LiveMacroCalendars, ReplayMacroCalendars, b
                                      parse_bls, parse_fomc, visible)
 from optpipe.providers.treasury import ReplayTreasuryRates, latest_rate, to_continuous
 from optpipe.research.agent import ResearchAgent
-from optpipe.research.iv import (ExpiryIv, IvHistoryStore, atm_iv, bs_price, implied_vol, interpolate_iv30)
+from optpipe.records.fields import ny_at
+from optpipe.research import iv as ivmod
+from optpipe.research.iv import (YEAR_SECONDS, ExpiryIv, IvHistoryStore, atm_iv, bs_price, implied_vol,
+                                 interpolate_iv30)
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "tests" / "fixtures" / "sources"
@@ -203,6 +206,58 @@ def test_implied_vol_none_outside_no_arbitrage_band():
     assert implied_vol("call", 150, 100, 80, 0.25, 0.04) is None      # above the underlying
     assert implied_vol("call", 0, 100, 100, 0.25, 0.04) is None
     assert implied_vol("call", 5, 100, 100, 0, 0.04) is None
+
+
+# IV-IDENT-01: a price inside the no-arbitrage band can still fail to identify sigma.
+DEEP_ITM = dict(s=100, k=50, t=0.02, r=0.04)            # call mid 50.03998400426581 at every IV in .1/.2/.3/.5
+DEEP_ITM_PRICE = 50.03998400426581
+
+
+def test_implied_vol_deep_itm_flat_price_is_not_identifiable():
+    assert [bs_price("call", 100, 50, 0.02, 0.04, v) for v in (0.1, 0.2, 0.3, 0.5)] == [DEEP_ITM_PRICE] * 4
+    res = implied_vol("call", DEEP_ITM_PRICE, **{"s": 100, "k": 50, "t": 0.02, "r": 0.04})
+    assert isinstance(res, ivmod.NotIdentifiable)
+    assert res.solved_sigma - ivmod.IV_LO < 1e-6
+    assert "bound" in res.reason
+
+
+def test_implied_vol_atm_control_still_recovers_sigma():
+    p = bs_price("call", 100, 100, 0.02, 0.04, 0.3)
+    res = implied_vol("call", p, 100, 100, 0.02, 0.04)
+    assert isinstance(res, float)
+    assert res == pytest.approx(0.3, abs=1e-5)
+
+
+# Regression: exact S=100 K=95 t=1/365 r=0.04 call at IV .2 was flagged by the first draft's vega rule.
+K95_PRICE = 5.0104104763838535
+
+
+def test_implied_vol_near_atm_short_dated_remains_identifiable():
+    assert bs_price("call", 100, 95, 1 / 365, 0.04, 0.2) == K95_PRICE
+    res = implied_vol("call", K95_PRICE, 100, 95, 1 / 365, 0.04)
+    assert isinstance(res, float)
+    assert res == pytest.approx(0.2, abs=1e-5)
+
+
+def _contract_iv_for(strike, mid):
+    exp = date(2026, 10, 30)
+    t = ny_at(exp, "16:00") - timedelta(seconds=0.02 * YEAR_SECONDS)
+    oq = SimpleNamespace(bid=mid, ask=mid, strike=strike, right=SimpleNamespace(value="C"))
+    rate = SimpleNamespace(rate=0.04, source={"id": "src-treasury-bill-rates"})
+    pts: list = []
+    return ResearchAgent._contract_iv(oq, exp, 100.0, rate, t, "src-chain", "ok", pts), pts
+
+
+def test_agent_does_not_record_unidentifiable_iv_as_ok():
+    fld, pts = _contract_iv_for(50, DEEP_ITM_PRICE)
+    assert fld["value"] is None and fld["status"] == "missing" and "not identifiable" in fld["note"]
+    assert pts == []                                       # also kept out of the ATM / IV30 inputs
+
+
+def test_agent_atm_control_recorded_ok():
+    fld, pts = _contract_iv_for(100, bs_price("call", 100, 100, 0.02, 0.04, 0.3))
+    assert fld["status"] == "ok" and fld["value"] == pytest.approx(0.3, abs=1e-5)
+    assert pts == [(100, "C", pytest.approx(0.3, abs=1e-5))]
 
 
 def test_atm_iv_linear_in_strike_with_call_put_mean():

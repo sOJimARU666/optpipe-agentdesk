@@ -15,7 +15,7 @@ from ..providers.base import DataUnavailable, EventProvider, OptionChainProvider
 from ..providers.macro import MACRO_KINDS, CalendarSnapshot, MacroCalendarProvider, visible
 from ..providers.treasury import RatePoint, RateProvider
 from ..records.fields import F, MISS, NY, derived, ny_at, occ_symbol, slug
-from .iv import BS_NOTE, ExpiryIv, IvHistoryStore, atm_iv, implied_vol, interpolate_iv30, year_fraction
+from .iv import BS_NOTE, ExpiryIv, IvHistoryStore, NotIdentifiable, atm_iv, implied_vol, interpolate_iv30, year_fraction
 
 MAX_SLICE_DTE = 60          # keep chain slices within ~2 months (record size)
 PRIOR_NOTE = "prior-session close quote; options do not trade premarket"
@@ -281,6 +281,9 @@ class ResearchAgent(Agent[ResearchInput, ResearchOutput]):
         iv = implied_vol(oq.right.value, mid, spot, oq.strike, tt, rate.rate)
         if iv is None:
             return MISS(sid, "no Black-Scholes solution for the mid (outside no-arbitrage bounds)")
+        if isinstance(iv, NotIdentifiable):
+            # Excluded (not appended to pts, so not in the ATM IV either) and flagged missing, never "ok".
+            return MISS(sid, f"IV not identifiable from the mid: {iv.reason}")
         pts.append((oq.strike, oq.right.value, iv))
         return derived(round(iv, 6), sid, t, st,
                        f"Black-Scholes IV from mid {mid:.4f}, S={spot}, K={oq.strike}, T={tt:.5f}y, r={rate.rate:.6f}",

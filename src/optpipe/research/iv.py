@@ -4,6 +4,11 @@
   equals the chain mid. Listed equity options are American; for calls without a dividend before
   expiry this matches, and for puts (early exercise) and dividend payers the European IV is an
   approximation. The record's formula/notes say so.
+* Bracket-artifact check only: `implied_vol` returns a typed `NotIdentifiable` when bisection lands on
+  IV_LO or IV_HI (within the existing sigma tolerance `tol`). The number would then be an artifact of the
+  search bracket, not a vol identified inside the open interval. This does not catch every unidentifiable
+  price: a flat region can still yield an interior solve. Interior solutions are returned as usual. This is
+  not a quote-tick / precision check.
 * iv30_current: ATM IV per expiry (call/put average, interpolated linearly in strike around spot),
   then linear interpolation in total variance (sigma^2 * T) to `target_days`; flat extrapolation
   when 30 days is outside the listed expiries (noted).
@@ -29,6 +34,20 @@ def _ncdf(x: float) -> float:
     return 0.5 * (1 + math.erf(x / math.sqrt(2)))
 
 
+@dataclass(frozen=True)
+class NotIdentifiable:
+    """Bound-hit bracket artifact: the solve landed on IV_LO or IV_HI, so no IV is reported.
+
+    Criterion: after bisection, the solved sigma is within `tol` of IV_LO or IV_HI. The number bisection
+    returns is then an artifact of the search bracket. This flags bound-hit artifacts only; it does not
+    catch every unidentifiable price (a flat region can still stop mid-range). Short-dated near-ATM prices
+    whose exact model price uniquely inverts are returned as usual. IV_LO, IV_HI and `tol` are unchanged.
+    This is not a quote-precision rule.
+    """
+    reason: str
+    solved_sigma: float       # what bisection returned; diagnostic only, do not use as an IV
+
+
 def _is_call(right: str) -> bool:
     """'C'/'call' (any case) -> True; 'P'/'put' -> False."""
     r = right.strip().upper()
@@ -50,8 +69,9 @@ def bs_price(right: str, s: float, k: float, t: float, r: float, sigma: float) -
 
 
 def implied_vol(right: str, price: float, s: float, k: float, t: float, r: float,
-                tol: float = 1e-6, max_iter: int = 200) -> Optional[float]:
-    """Bisection on sigma in [1e-4, 5]. None when price is outside the no-arbitrage band."""
+                tol: float = 1e-6, max_iter: int = 200) -> Optional[float | NotIdentifiable]:
+    """Bisection on sigma in [1e-4, 5]. None when price is outside the no-arbitrage band;
+    `NotIdentifiable` when the solve lands on IV_LO or IV_HI (bound-hit bracket artifact only)."""
     if not (price > 0 and s > 0 and k > 0 and t > 0):
         return None
     lo_p, hi_p = bs_price(right, s, k, t, r, IV_LO), bs_price(right, s, k, t, r, IV_HI)
@@ -66,7 +86,14 @@ def implied_vol(right: str, price: float, s: float, k: float, t: float, r: float
             hi = mid
         if hi - lo < tol:
             break
-    return (lo + hi) / 2
+    sigma = (lo + hi) / 2
+    if sigma - IV_LO < tol or IV_HI - sigma < tol:
+        bound = "IV_LO" if sigma - IV_LO < tol else "IV_HI"
+        return NotIdentifiable(
+            f"solver hit the sigma bound {bound}; the price does not identify a vol inside ({IV_LO:g}, {IV_HI:g})",
+            sigma,
+        )
+    return sigma
 
 
 def year_fraction(start: datetime, expiry_close: datetime) -> float:
