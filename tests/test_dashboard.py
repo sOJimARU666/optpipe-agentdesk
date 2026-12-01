@@ -76,6 +76,15 @@ def test_empty_out_dir(tmp_path):
     assert r.status_code == 200 and "No sessions yet" in r.text
 
 
+
+def test_output_directory_stays_out_of_visitor_responses(client, out, tmp_path):
+    marker_dir = tmp_path / "FICTIONAL_PRIVATE_DIRECTORY_MARKER"
+    empty = TestClient(create_app(marker_dir)).get("/")
+    assert empty.status_code == 200 and "No sessions yet" in empty.text
+    assert marker_dir.name not in empty.text
+    assert str(out.resolve()) not in client.get("/history").text
+
+
 def test_paper_banner_and_healthz(client):
     assert client.get("/healthz").text.startswith("ok")
     for page in ("today", "tickets", "timeline"):

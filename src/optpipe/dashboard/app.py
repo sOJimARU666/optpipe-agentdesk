@@ -140,7 +140,7 @@ def create_app(out_dir: Path | str, export: bool = False) -> FastAPI:
         try:
             return od.load(date)
         except KeyError:
-            raise HTTPException(404, f"no session-{date}.json in {od.root}")
+            raise HTTPException(404, f"no session-{date}.json")
 
     def latest_tag() -> Optional[str]:
         """Pages without a session (history) take the tag of the newest session."""
@@ -156,7 +156,7 @@ def create_app(out_dir: Path | str, export: bool = False) -> FastAPI:
         nav = {p: link(p, date, export) for p in PAGES} if date else {"history": link("history", None, export)}
         demo_tag = tag_for_record(s.record) if s else latest_tag()
         return tpl.TemplateResponse(request, name, {"page": page, "s": s, "date": date, "nav": nav, "demo_tag": demo_tag,
-                                                    "dates": od.dates(), "out_dir": str(od.root), **ctx})
+                                                    "dates": od.dates(), **ctx})
 
     @app.get("/healthz", response_class=PlainTextResponse)
     def healthz() -> str:
