@@ -4,11 +4,11 @@
   equals the chain mid. Listed equity options are American; for calls without a dividend before
   expiry this matches, and for puts (early exercise) and dividend payers the European IV is an
   approximation. The record's formula/notes say so.
-* A price only yields an IV when it identifies one. Where model price is flat in sigma (deep ITM/OTM, very
-  short expiry) many sigmas reproduce the same price and bisection returns an arbitrary bound-adjacent number.
-  `implied_vol` returns a typed `NotIdentifiable` when the solve lands on IV_LO or IV_HI (within the existing
-  sigma tolerance `tol`): the price matches the model at a bound, so it does not identify a vol inside the
-  open interval. Interior solutions are unchanged. This is not a quote-tick / precision check.
+* Bracket-artifact check only: `implied_vol` returns a typed `NotIdentifiable` when bisection lands on
+  IV_LO or IV_HI (within the existing sigma tolerance `tol`). The number would then be an artifact of the
+  search bracket, not a vol identified inside the open interval. This does not catch every unidentifiable
+  price: a flat region can still yield an interior solve. Interior solutions are returned as usual. This is
+  not a quote-tick / precision check.
 * iv30_current: ATM IV per expiry (call/put average, interpolated linearly in strike around spot),
   then linear interpolation in total variance (sigma^2 * T) to `target_days`; flat extrapolation
   when 30 days is outside the listed expiries (noted).
@@ -36,13 +36,13 @@ def _ncdf(x: float) -> float:
 
 @dataclass(frozen=True)
 class NotIdentifiable:
-    """The price is inside the no-arbitrage band but does not determine sigma, so no IV is reported.
+    """Bound-hit bracket artifact: the solve landed on IV_LO or IV_HI, so no IV is reported.
 
-    Criterion: after bisection, the solved sigma is within `tol` of IV_LO or IV_HI. The observed price is then
-    indistinguishable, at the solver's price tolerance, from the model price at a bound, so any sigma at or
-    beyond that bound (or in a flat region leading to it) fits equally well and the number bisection returns is
-    an artifact of the bracket. Short-dated near-ATM prices whose exact model price uniquely inverts are
-    returned as usual. IV_LO, IV_HI and `tol` are unchanged. This is not a quote-precision rule.
+    Criterion: after bisection, the solved sigma is within `tol` of IV_LO or IV_HI. The number bisection
+    returns is then an artifact of the search bracket. This flags bound-hit artifacts only; it does not
+    catch every unidentifiable price (a flat region can still stop mid-range). Short-dated near-ATM prices
+    whose exact model price uniquely inverts are returned as usual. IV_LO, IV_HI and `tol` are unchanged.
+    This is not a quote-precision rule.
     """
     reason: str
     solved_sigma: float       # what bisection returned; diagnostic only, do not use as an IV
@@ -71,7 +71,7 @@ def bs_price(right: str, s: float, k: float, t: float, r: float, sigma: float) -
 def implied_vol(right: str, price: float, s: float, k: float, t: float, r: float,
                 tol: float = 1e-6, max_iter: int = 200) -> Optional[float | NotIdentifiable]:
     """Bisection on sigma in [1e-4, 5]. None when price is outside the no-arbitrage band;
-    `NotIdentifiable` when the solve lands on IV_LO or IV_HI (price does not identify a vol inside the bracket)."""
+    `NotIdentifiable` when the solve lands on IV_LO or IV_HI (bound-hit bracket artifact only)."""
     if not (price > 0 and s > 0 and k > 0 and t > 0):
         return None
     lo_p, hi_p = bs_price(right, s, k, t, r, IV_LO), bs_price(right, s, k, t, r, IV_HI)
