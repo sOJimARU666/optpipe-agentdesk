@@ -96,6 +96,79 @@ def test_today_page(client, v11):
     assert client.get("/s/not-a-date/today").status_code == 404
 
 
+# --- Zoodle DASH-RUN-01 (test-only; records actual behaviour, no fix). Sparse candidate: JPM has a snapshot in only ONE run.
+# Distinct per-run values: premarket last 111.11 / IV 0.111111 / method reported, open last 222.22 / IV 0.222222 / method derived.
+@pytest.mark.parametrize("keep,drop,selected", [("run-open-0940", "run-premarket", "run-premarket"),    # earlier run selected, snapshot only in the later run
+                                                ("run-premarket", "run-open-0940", "run-open-0940")])   # later run selected, snapshot only in the earlier run
+def test_today_sparse_candidate_run_fallback(out, tmp_path, keep, drop, selected):
+    import shutil
+    from optpipe.records.idea_log import quality_index
+    from optpipe.records.store import session_content_sha256, sha256_file
+    vals = {"run-premarket": ("111.11", 111.11, 0.111111, "reported"),
+            "run-open-0940": ("222.22", 222.22, 0.222222, "derived")}
+
+    def build(name, only_run):
+        """Copy the two-run fixture, set distinct per-run JPM values, keep JPM snapshots of only_run (None = both),
+        regenerate data_quality and re-seal the trace sidecar with the repo's own helpers, so the record still validates."""
+        d = tmp_path / name
+        shutil.copytree(out, d)
+        f = d / f"session-{DATE}.json"
+        rec = json.loads(f.read_text())
+        jpm = next(c for c in rec["candidates"] if c["underlying"] == "JPM")
+        for sn in jpm["snapshots"]:
+            _, last, iv, meth = vals[sn["run_id"]]
+            sn["quote"]["last"]["value"] = last
+            sn["iv"]["iv30_current"]["value"] = iv
+            sn["iv"]["iv30_current"]["method"] = meth
+        if only_run:
+            jpm["snapshots"] = [sn for sn in jpm["snapshots"] if sn["run_id"] == only_run]
+        rec["data_quality"] = {**quality_index(rec), "notes": rec["data_quality"].get("notes", [])}
+        tp = d / f"session-{DATE}.trace.json"
+        trace = json.loads(tp.read_text())
+        trace["session_ref"]["sha256"] = session_content_sha256(rec)
+        tp.write_text(json.dumps(trace, indent=2) + "\n")
+        tsha = sha256_file(tp)
+        (d / (tp.name + ".sha256")).write_text(f"{tsha}  {tp.name}\n")
+        rec["trace_ref"]["sha256"] = tsha
+        f.write_text(json.dumps(rec, indent=1))
+        assert cli_main(["validate", str(f)]) == 0                     # fixture validation: record + sidecar still valid
+        loaded = OutDir(d).load(DATE)
+        assert {r["run_id"] for r in loaded.runs} == {"run-premarket", "run-open-0940"}   # both runs load
+        return d, loaded
+
+    def jpm_card_text(client, run):
+        html = client.get(f"/s/{DATE}/today?run={run}").text
+        assert f'class="pill on" href="/s/{DATE}/today?run={run}"' in html              # the selected run really is rendered
+        soup = BeautifulSoup(html, "html.parser")
+        return next(c for c in soup.select("div.card") if c.h3 and c.h3.get_text().strip().startswith("JPM")).get_text(" ", strip=True)
+
+    def shows(text, run):
+        price, _, iv, meth = vals[run]
+        return {"price": price in text, "iv": f"{iv:.4f}" in text, "marker": f"IV method: {meth}" in text}
+
+    # control: JPM has a snapshot in BOTH runs -> each run page shows its own values and none of the other run's
+    _, _ = build("ctl", None)
+    ctl = TestClient(create_app(tmp_path / "ctl"))
+    for run in vals:
+        other = next(r for r in vals if r != run)
+        t = jpm_card_text(ctl, run)
+        assert all(shows(t, run).values()) and not any(shows(t, other).values()), (run, t)
+    # sparse: JPM present in `keep` only, absent in `drop` (fixture validation + presence/absence checked)
+    d, loaded = build("sparse", keep)
+    jpm2 = next(c for c in loaded.record["candidates"] if c["underlying"] == "JPM")
+    assert [sn["run_id"] for sn in jpm2["snapshots"]] == [keep] and drop not in [sn["run_id"] for sn in jpm2["snapshots"]]
+    text = jpm_card_text(TestClient(create_app(d)), selected)
+    shown = shows(text, keep)
+    labelled = keep in text or "other run" in text.lower() or "from run" in text.lower()
+    obs = {"selected": selected, "snapshot_only_in": keep, "jpm_card_text": text, "shows_other_run": shown, "labelled_as_other_run": labelled}
+    import os
+    if os.environ.get("ZDR_OBS_OUT"):
+        with open(os.environ["ZDR_OBS_OUT"], "a") as fh:
+            fh.write(json.dumps(obs) + "\n")
+    # desired invariant: the selected run's page must not show the OTHER run's values unless labelled as another run
+    assert not any(shown.values()) or labelled, f"unlabelled cross-run values on {selected}: {shown}"
+
+
 def test_tickets_page_rule_by_rule(client, v11):
     html = client.get(f"/s/{DATE}/tickets").text
     assert "HYPOTHETICAL - paper only, not an order" in html

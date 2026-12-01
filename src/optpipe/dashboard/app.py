@@ -180,8 +180,8 @@ def create_app(out_dir: Path | str, export: bool = False) -> FastAPI:
         run_id = run or (s.runs[-1]["run_id"] if s.runs else None)
         if run_id and not any(r["run_id"] == run_id for r in s.runs):
             raise HTTPException(404, f"no run {run_id} in {date}")
-        cands = [{"c": c, "snap": next((x for x in c.get("snapshots", []) if x.get("run_id") == run_id),
-                                      (c.get("snapshots") or [None])[-1])} for c in s.record.get("candidates", [])]
+        cands = [{"c": c, "snap": next((x for x in c.get("snapshots", []) if x.get("run_id") == run_id), None)}
+                 for c in s.record.get("candidates", [])]
         ev = s.record.get("event_calendar", {})
         return render(request, "today.html", "today", s, run_id=run_id, watch=watch_model(s),
                       run_links={r["run_id"]: link("today", date, export, run=r["run_id"]) for r in s.runs},
