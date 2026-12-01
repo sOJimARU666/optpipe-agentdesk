@@ -96,7 +96,7 @@ def test_today_page(client, v11):
     assert client.get("/s/not-a-date/today").status_code == 404
 
 
-# --- Zoodle DASH-RUN-01 (test-only; records actual behaviour, no fix). Sparse candidate: JPM has a snapshot in only ONE run.
+# --- Zoodle DASH-RUN-01. Sparse candidate: JPM has a snapshot in only ONE run. A run with no snapshot shows "No snapshot for this run." and must not show another run's values.
 # Distinct per-run values: premarket last 111.11 / IV 0.111111 / method reported, open last 222.22 / IV 0.222222 / method derived.
 @pytest.mark.parametrize("keep,drop,selected", [("run-open-0940", "run-premarket", "run-premarket"),    # earlier run selected, snapshot only in the later run
                                                 ("run-premarket", "run-open-0940", "run-open-0940")])   # later run selected, snapshot only in the earlier run
@@ -160,11 +160,7 @@ def test_today_sparse_candidate_run_fallback(out, tmp_path, keep, drop, selected
     text = jpm_card_text(TestClient(create_app(d)), selected)
     shown = shows(text, keep)
     labelled = keep in text or "other run" in text.lower() or "from run" in text.lower()
-    obs = {"selected": selected, "snapshot_only_in": keep, "jpm_card_text": text, "shows_other_run": shown, "labelled_as_other_run": labelled}
-    import os
-    if os.environ.get("ZDR_OBS_OUT"):
-        with open(os.environ["ZDR_OBS_OUT"], "a") as fh:
-            fh.write(json.dumps(obs) + "\n")
+    assert "No snapshot for this run." in text
     # desired invariant: the selected run's page must not show the OTHER run's values unless labelled as another run
     assert not any(shown.values()) or labelled, f"unlabelled cross-run values on {selected}: {shown}"
 
