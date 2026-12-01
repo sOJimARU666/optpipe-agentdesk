@@ -51,6 +51,6 @@ footer{color:var(--mute);font-size:12px;padding:20px;text-align:center}
     trace {% if s.integrity.ok %}<span class="ok" title="sha256 {{ s.integrity.trace_sha256 }}">✓ sha256 verified</span>{% else %}<span class="bad" title="{{ s.integrity.problems|join('; ') }}">✗ check failed</span>{% endif %}{% endif %}</span>
 </header>
 <main>{% block main %}{% endblock %}</main>
-<footer>read-only view of <span class="mono">{{ out_dir }}</span> · GET only · bound to 127.0.0.1 · Owner: Moodle (UX) / Poodle (code)</footer>
+<footer>read-only view of local paper records · GET only · bound to 127.0.0.1 · Owner: Moodle (UX) / Poodle (code)</footer>
 </body>
 </html>
